@@ -79,7 +79,9 @@ function UmlEdgeComponent({ id, sourceX, sourceY, targetX, targetY, sourcePositi
     sourcePosition === Position.Left && targetPosition === Position.Left
       ? sideArc(sourceX, sourceY, targetX, targetY)
       : getBezierPath({ sourceX, sourceY, sourcePosition, targetX, targetY, targetPosition });
-  const text = [style.stereotype && `«${style.stereotype}»`, relation.label].filter(Boolean).join(" ");
+  const text = [style.stereotype && `«${style.stereotype}»`, relation.label, relation.deferred && "⟨lazy⟩"].filter(Boolean).join(" ");
+  // A deferred relation keeps its kind's markers but is drawn dashed: the target is obtained on demand, not held.
+  const dashed = style.dashed || relation.deferred;
   const showMultiplicity = relation.multiplicity && (relation.kind === "aggregation" || relation.multiplicity !== "1");
 
   return (
@@ -91,7 +93,7 @@ function UmlEdgeComponent({ id, sourceX, sourceY, targetX, targetY, sourcePositi
         style={{
           stroke: selected ? "var(--cg-accent)" : "var(--cg-edge)",
           strokeWidth: selected ? 2 : 1.3,
-          strokeDasharray: style.dashed ? "6 4" : undefined,
+          strokeDasharray: dashed ? "6 4" : undefined,
         }}
         markerStart={style.start ? `url(#${style.start})` : undefined}
         markerEnd={style.end ? `url(#${style.end})` : undefined}

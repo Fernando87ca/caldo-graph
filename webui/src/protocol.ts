@@ -36,7 +36,11 @@ export interface GraphNode {
   functions: Member[];
   parameters: Member[];
   notFound: boolean;
+  /** How uncommitted changes touch the declaration; null when it has none. */
+  changeStatus?: ChangeStatus | null;
 }
+
+export type ChangeStatus = "added" | "modified" | "deleted";
 
 export interface Point {
   x: number;
@@ -61,6 +65,8 @@ export interface Relation {
   kind: RelationKind;
   label: string | null;
   multiplicity: string | null;
+  /** The source obtains `target` on demand through a provider (`Lazy<T>`, `() -> T`) instead of holding it. */
+  deferred?: boolean;
 }
 
 /** A null list means "unchanged / not known yet". */

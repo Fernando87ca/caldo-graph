@@ -3,7 +3,7 @@ import { Handle, Position, type Node, type NodeProps } from "@xyflow/react";
 import { useGraphActions, useGraphInfo } from "./GraphActions";
 import { abbreviatePackage } from "./graphLogic";
 import { KINDS } from "./kinds";
-import type { GraphNode, Member } from "./protocol";
+import type { ChangeStatus, GraphNode, Member } from "./protocol";
 
 /** One source and one target handle per side; edges pick the pair that faces the other node (see graphLogic.handlesFor). */
 const HANDLES: [string, "source" | "target", Position][] = [
@@ -34,6 +34,17 @@ function sectionsOf(node: GraphNode): Section[] {
   ].filter((s) => s.members.length > 0);
 }
 
+const CHANGE_LABELS: Record<ChangeStatus, string> = {
+  added: "new, not committed",
+  modified: "modified, not committed",
+  deleted: "deleted, not committed",
+};
+
+function titleOf(node: GraphNode): string {
+  if (node.changeStatus === "deleted") return `${node.packageName}.${node.name} (deleted)`;
+  return node.notFound ? "Declaration not found" : `${node.packageName}.${node.name}`;
+}
+
 function ClassNodeComponent({ data, selected }: NodeProps<ClassFlowNode>) {
   const { node, collapsed } = data;
   const actions = useGraphActions();
@@ -47,6 +58,7 @@ function ClassNodeComponent({ data, selected }: NodeProps<ClassFlowNode>) {
     `kind-${node.kind}`,
     node.isInterface ? "is-interface" : "",
     node.notFound ? "is-not-found" : "",
+    node.changeStatus ? `vcs-${node.changeStatus}` : "",
     selected ? "is-selected" : "",
   ].join(" ");
 
@@ -71,14 +83,15 @@ function ClassNodeComponent({ data, selected }: NodeProps<ClassFlowNode>) {
           />
         </>
       )}
-      <div className={classes} title={node.notFound ? "Declaration not found" : `${node.packageName}.${node.name}`}>
+      <div className={classes} title={titleOf(node)}>
         <header className="cg-class-header" onClick={() => actions.navigate(node.id, null)}>
           <span className="cg-kind-icon">{kind.icon}</span>
           <div className="cg-class-title">
             {stereotype && <div className="cg-stereotype">«{stereotype}»</div>}
             <div className="cg-name">{node.name}</div>
             <div className="cg-package">{abbreviatePackage(node.packageName)}</div>
-            {node.notFound && <div className="cg-not-found">not found</div>}
+            {node.notFound && node.changeStatus !== "deleted" && <div className="cg-not-found">not found</div>}
+            {node.changeStatus && <div className="cg-change">{CHANGE_LABELS[node.changeStatus]}</div>}
           </div>
           {expandedChildren > 0 && (
             <button

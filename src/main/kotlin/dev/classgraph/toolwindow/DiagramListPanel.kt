@@ -99,6 +99,7 @@ class DiagramListPanel(private val project: Project) : SimpleToolWindowPanel(tru
                     service.create()
                 }
             },
+            ActionManager.getInstance().getAction("ClassGraph.ShowUncommittedChanges"),
             selectionAction("Open", "Open the diagram in a tab", AllIcons.Actions.MenuOpen) { service.open(it.id) },
             selectionAction("Rename…", "Rename the diagram", AllIcons.Actions.Edit) { rename() },
             selectionAction("Delete", "Delete the diagram", AllIcons.General.Remove) { delete() },

@@ -44,11 +44,13 @@ class NodeAnalyzer(private val project: Project) {
         else -> null
     }
 
-    fun nodeId(declaration: KtDeclaration): NodeId? = when (declaration) {
+    fun nodeId(declaration: KtDeclaration): NodeId? = nodeId(declaration, declaration.containingFile.virtualFile?.path)
+
+    /** Like [nodeId] for a declaration whose file is not (or no longer) on disk at [path], e.g. an older revision. */
+    fun nodeId(declaration: KtDeclaration, path: String?): NodeId? = when (declaration) {
         is KtClassOrObject -> declaration.fqName?.let { NodeId.ofClass(it.asString()) }
         is KtNamedFunction -> {
             val fqName = declaration.fqName?.asString()
-            val path = declaration.containingFile.virtualFile?.path
             if (fqName == null || path == null || !declaration.isTopLevel) null
             else NodeId.ofFunction(fqName, parameterTypes(declaration), path)
         }

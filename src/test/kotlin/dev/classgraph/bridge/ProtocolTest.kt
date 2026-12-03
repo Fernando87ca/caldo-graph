@@ -41,7 +41,7 @@ class ProtocolTest {
         assertEquals(
             """{"v":1,"type":"nodesAdded","payload":{"nodes":[{"node":{"id":"class:a.B","kind":"viewModel","name":"B","packageName":"a",""" +
                 """"isInterface":false,"properties":[{"name":"state","kind":"property","signature":": State"}],"functions":[],"parameters":[],""" +
-                """"notFound":false},"position":null,"collapsed":[],"parent":null}],"anchor":{"x":1.0,"y":2.0},"near":null}}""",
+                """"notFound":false,"changeStatus":null},"position":null,"collapsed":[],"parent":null}],"anchor":{"x":1.0,"y":2.0},"near":null}}""",
             json,
         )
     }

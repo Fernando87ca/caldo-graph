@@ -12,6 +12,7 @@
         <plugin id="com.intellij.modules.platform"/>
         <plugin id="org.jetbrains.kotlin"/>
         <plugin id="com.intellij.modules.jcef"/>
+        <plugin id="com.intellij.modules.vcs"/>
         <module name="intellij.platform.ui.jcef"/>
         <module name="intellij.libraries.jcef"/>
     </dependencies>
@@ -46,6 +47,14 @@
             <add-to-group group-id="EditorPopupMenu" anchor="last"/>
             <add-to-group group-id="StructureViewPopupMenu" anchor="last"/>
             <keyboard-shortcut keymap="$default" first-keystroke="control alt shift G"/>
+        </action>
+        <action id="ClassGraph.ShowUncommittedChanges"
+                class="dev.classgraph.actions.ShowUncommittedChangesAction"
+                text="Show Uncommitted Changes in Caldo Graph"
+                description="Open a diagram of the classes and functions touched by changes that are not committed yet"
+                icon="/icons/classGraph.svg">
+            <add-to-group group-id="ChangesViewPopupMenu" anchor="last"/>
+            <add-to-group group-id="VcsGlobalGroup" anchor="last"/>
         </action>
     </actions>
 </idea-plugin>

@@ -1,5 +1,6 @@
 package dev.classgraph.toolwindow
 
+import com.intellij.openapi.vcs.FileStatus
 import com.intellij.ui.JBColor
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
@@ -20,6 +21,9 @@ object ThemeColors {
                 "panel" to JBUI.CurrentTheme.ToolWindow.background().css(),
                 "accent" to JBUI.CurrentTheme.Link.Foreground.ENABLED.css(),
                 "selection" to UIUtil.getListSelectionBackground(true).css(),
+                "vcs-added" to (FileStatus.ADDED.color ?: JBColor.GREEN).css(),
+                "vcs-modified" to (FileStatus.MODIFIED.color ?: JBColor.BLUE).css(),
+                "vcs-deleted" to (FileStatus.DELETED.color ?: JBColor.GRAY).css(),
                 "font" to "\"${font.family}\", -apple-system, sans-serif",
                 "font-size" to "${font.size}px",
             ),

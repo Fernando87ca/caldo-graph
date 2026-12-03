@@ -13,6 +13,10 @@ import dev.classgraph.editor.DiagramEditor
 import dev.classgraph.editor.DiagramFileSystem
 import dev.classgraph.editor.DiagramVirtualFile
 import dev.classgraph.state.GraphStateService
+import com.intellij.notification.NotificationGroupManager
+import com.intellij.notification.NotificationType
+import com.intellij.openapi.vcs.changes.Change
+import dev.classgraph.vcs.UncommittedChangesService
 import java.util.concurrent.CopyOnWriteArrayList
 
 /**
@@ -57,6 +61,24 @@ class ClassGraphService(private val project: Project) : Disposable {
             open(diagram.id!!, focus = false)
         }
         editor?.panel?.controller?.let(block)
+    }
+
+    /**
+     * Fills the "Uncommitted Changes" diagram (created the first time) with the declarations touched by [changes],
+     * or by all uncommitted changes when null, and opens it.
+     */
+    fun showUncommittedChanges(changes: Collection<Change>? = null) {
+        UncommittedChangesService.getInstance(project).collect(changes) { changed ->
+            if (changed.isEmpty()) {
+                NotificationGroupManager.getInstance().getNotificationGroup(TOOL_WINDOW_ID)
+                    .createNotification("No uncommitted changes in Kotlin classes or functions", NotificationType.INFORMATION)
+                    .notify(project)
+                return@collect
+            }
+            val diagram = stateService.diagrams.firstOrNull { it.name == CHANGES_DIAGRAM_NAME }
+                ?: stateService.create(CHANGES_DIAGRAM_NAME).also { fireChanged() }
+            open(diagram.id!!, focus = true)?.panel?.controller?.showChanges(changed)
+        }
     }
 
     fun create(): DiagramEditor? {
@@ -130,6 +152,7 @@ class ClassGraphService(private val project: Project) : Disposable {
 
     companion object {
         const val TOOL_WINDOW_ID = "Caldo Graph"
+        const val CHANGES_DIAGRAM_NAME = "Uncommitted Changes"
 
         fun getInstance(project: Project): ClassGraphService = project.getService(ClassGraphService::class.java)
     }

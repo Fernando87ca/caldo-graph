@@ -164,6 +164,36 @@ button {
   text-decoration: line-through;
 }
 
+/* Uncommitted changes: an outline and a label in the IDE's file status colors. */
+.cg-class.vcs-added {
+  --vcs: var(--cg-vcs-added, #5f9f4f);
+}
+
+.cg-class.vcs-modified {
+  --vcs: var(--cg-vcs-modified, #4a86c7);
+}
+
+.cg-class.vcs-deleted {
+  --vcs: var(--cg-vcs-deleted, #8c8c8c);
+}
+
+.cg-class.vcs-added,
+.cg-class.vcs-modified,
+.cg-class.vcs-deleted {
+  box-shadow: 0 0 0 2px var(--vcs);
+}
+
+.cg-class.is-selected.vcs-added,
+.cg-class.is-selected.vcs-modified,
+.cg-class.is-selected.vcs-deleted {
+  box-shadow: 0 0 0 2px var(--cg-accent), 0 0 0 5px var(--vcs);
+}
+
+.cg-change {
+  color: var(--vcs);
+  font-size: 0.85em;
+}
+
 .cg-not-found {
   color: var(--kind-dataSource);
   font-size: 0.85em;

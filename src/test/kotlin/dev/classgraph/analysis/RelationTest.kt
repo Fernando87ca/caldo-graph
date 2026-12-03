@@ -113,6 +113,7 @@ class RelationTest : KotlinFixtureTestCase() {
                 append("${r.kind} ${r.target.fqName}")
                 r.label?.let { append(" [$it]") }
                 r.multiplicity?.let { append(" ($it)") }
+                if (r.deferred) append(" lazy")
             }
         }.toSet()
     }
@@ -179,6 +180,43 @@ class RelationTest : KotlinFixtureTestCase() {
     fun `test composable incoming calls`() {
         assertEquals(setOf("$CALLS from app.ui.PlanRouter"), incoming(function("app.ui.PlanPage")))
         assertEquals(setOf("$OBTAINS from app.ui.PlanRouter"), incoming(klass("app.ui.PlanViewModel")))
+    }
+
+    fun `test providers are deferred injections and callbacks lead nowhere`() {
+        myFixture.addFileToProject(
+            "app/data/Refresh.kt",
+            """
+            package app.data
+
+            interface TokenRefresher { suspend fun refresh(): String }
+            class SessionManager
+            class Event
+            class RefreshCoordinator(
+                private val sessionManager: SessionManager,
+                private val refresher: () -> TokenRefresher,
+                private val onEvent: (Event) -> Unit,
+            )
+            class NetworkingModule {
+                fun provideCoordinator(sessionManager: SessionManager, refresher: Lazy<TokenRefresher>): RefreshCoordinator =
+                    RefreshCoordinator(sessionManager, { refresher.value }, {})
+            }
+            """.trimIndent(),
+        )
+        assertEquals(
+            setOf(
+                "$INJECTION app.data.SessionManager [sessionManager] (1)",
+                "$INJECTION app.data.TokenRefresher [refresher] (1) lazy",
+            ),
+            outgoing(klass("app.data.RefreshCoordinator")),
+        )
+        assertEquals(
+            setOf(
+                "$DEPENDENCY app.data.SessionManager [sessionManager]",
+                "$DEPENDENCY app.data.TokenRefresher [refresher] lazy",
+                "$DEPENDENCY app.data.RefreshCoordinator",
+            ),
+            outgoing(klass("app.data.NetworkingModule")),
+        )
     }
 
     @Suppress("unused")

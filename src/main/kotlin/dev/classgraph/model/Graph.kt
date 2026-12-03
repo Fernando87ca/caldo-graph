@@ -69,7 +69,16 @@ data class GraphNode(
     val functions: List<Member> = emptyList(),
     val parameters: List<Member> = emptyList(),
     val notFound: Boolean = false,
+    /** How uncommitted changes touch the declaration; null when it has none. */
+    val changeStatus: ChangeStatus? = null,
 )
+
+@Serializable
+enum class ChangeStatus {
+    @SerialName("added") ADDED,
+    @SerialName("modified") MODIFIED,
+    @SerialName("deleted") DELETED,
+}
 
 @Serializable
 enum class RelationKind {
@@ -92,4 +101,6 @@ data class Relation(
     val kind: RelationKind,
     val label: String? = null,
     val multiplicity: String? = null,
+    /** The source obtains [target] on demand through a provider (`Lazy<T>`, `() -> T`) instead of holding it. */
+    val deferred: Boolean = false,
 )

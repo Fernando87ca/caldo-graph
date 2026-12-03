@@ -11,6 +11,7 @@ import dev.classgraph.model.RelationKind
 import org.jetbrains.kotlin.analysis.api.KaSession
 import org.jetbrains.kotlin.analysis.api.analyze
 import org.jetbrains.kotlin.analysis.api.types.KaClassType
+import org.jetbrains.kotlin.analysis.api.types.KaFunctionType
 import org.jetbrains.kotlin.analysis.api.types.KaType
 import org.jetbrains.kotlin.idea.references.mainReference
 import org.jetbrains.kotlin.psi.KtCallExpression
@@ -34,8 +35,11 @@ class RelationExtractor(private val project: Project) {
     private val analyzer = NodeAnalyzer(project)
     private val fileIndex = ProjectFileIndex.getInstance(project)
 
-    /** A project class reached through a type, with the multiplicity implied by its wrappers. */
-    private class TypeTarget(val declaration: KtClassOrObject, val multiplicity: String)
+    /**
+     * A project class reached through a type, with the multiplicity implied by its wrappers.
+     * [deferred] when it is reached through a provider (`Lazy<T>`, `() -> T`) and so obtained on demand rather than held.
+     */
+    private class TypeTarget(val declaration: KtClassOrObject, val multiplicity: String, val deferred: Boolean)
 
     fun outgoing(declaration: KtDeclaration): List<Relation> {
         val source = analyzer.nodeId(declaration) ?: return emptyList()
@@ -49,7 +53,13 @@ class RelationExtractor(private val project: Project) {
         return merge(source, raw)
     }
 
-    private data class RawRelation(val target: KtDeclaration, val kind: RelationKind, val label: String?, val multiplicity: String?)
+    private data class RawRelation(
+        val target: KtDeclaration,
+        val kind: RelationKind,
+        val label: String?,
+        val multiplicity: String?,
+        val deferred: Boolean = false,
+    )
 
     private fun KaSession.classRelations(declaration: KtClassOrObject): List<RawRelation> {
         val result = mutableListOf<RawRelation>()
@@ -65,7 +75,7 @@ class RelationExtractor(private val project: Project) {
         // With constructor injection (Koin), every primary constructor parameter is a dependency the class does not create.
         for (parameter in declaration.primaryConstructorParameters) {
             val target = parameter.typeReference?.let { projectClass(it.type) } ?: continue
-            result += RawRelation(target.declaration, RelationKind.INJECTION, parameter.name, target.multiplicity)
+            result += RawRelation(target.declaration, RelationKind.INJECTION, parameter.name, target.multiplicity, target.deferred)
         }
 
         for (property in declaration.declarations.filterIsInstance<KtProperty>()) {
@@ -73,7 +83,7 @@ class RelationExtractor(private val project: Project) {
             val target = projectClass(property.returnType) ?: continue
             val creation = property.initializer ?: property.delegateExpression
             val kind = if (creation != null && constructs(creation, target.declaration)) RelationKind.COMPOSITION else RelationKind.AGGREGATION
-            result += RawRelation(target.declaration, kind, property.name, target.multiplicity)
+            result += RawRelation(target.declaration, kind, property.name, target.multiplicity, target.deferred)
         }
 
         for (function in declaration.declarations.filterIsInstance<KtNamedFunction>()) {
@@ -122,18 +132,29 @@ class RelationExtractor(private val project: Project) {
 
     private fun KaSession.signatureDependencies(function: KtNamedFunction): List<RawRelation> {
         val parameters = function.valueParameters.mapNotNull { p ->
-            p.typeReference?.let { projectClass(it.type) }?.let { RawRelation(it.declaration, RelationKind.DEPENDENCY, p.name, null) }
+            p.typeReference?.let { projectClass(it.type) }?.let { RawRelation(it.declaration, RelationKind.DEPENDENCY, p.name, null, it.deferred) }
         }
         val returned = projectClass(function.returnType)?.let { RawRelation(it.declaration, RelationKind.DEPENDENCY, null, null) }
         return parameters + listOfNotNull(returned)
     }
 
-    /** Unwraps nullability, collections and reactive/holder wrappers until a project class is found. */
+    /**
+     * Unwraps nullability, collections, reactive/holder wrappers and providers until a project class is found.
+     * A function type is followed through its return type only, so `() -> T` provides `T` while a callback such as
+     * `(T) -> Unit` leads nowhere.
+     */
     private fun KaSession.projectClass(type: KaType?): TypeTarget? {
         var current = type?.fullyExpandedType ?: return null
         var optional = current.isMarkedNullable
         var many = false
+        var deferred = false
         repeat(MAX_WRAPPER_DEPTH) {
+            if (current is KaFunctionType) {
+                deferred = true
+                current = (current as KaFunctionType).returnType.fullyExpandedType
+                if (current.isMarkedNullable) optional = true
+                return@repeat
+            }
             val classType = current as? KaClassType ?: return null
             val fqName = classType.classId.asSingleFqName().asString()
             val next = when (fqName) {
@@ -141,11 +162,15 @@ class RelationExtractor(private val project: Project) {
                     many = true
                     classType.typeArguments.lastOrNull()?.type
                 }
+                in PROVIDERS -> {
+                    deferred = true
+                    classType.typeArguments.firstOrNull()?.type
+                }
                 in WRAPPERS -> classType.typeArguments.firstOrNull()?.type
                 else -> {
                     val declaration = classType.symbol.psi as? KtClassOrObject ?: return null
                     if (!isInProject(declaration)) return null
-                    return TypeTarget(declaration, if (many) "*" else if (optional) "0..1" else "1")
+                    return TypeTarget(declaration, if (many) "*" else if (optional) "0..1" else "1", deferred)
                 }
             }
             current = next?.fullyExpandedType ?: return null
@@ -185,6 +210,8 @@ class RelationExtractor(private val project: Project) {
                     kind = key.second,
                     label = group.mapNotNull { it.second.label }.distinct().joinToString(", ").ifEmpty { null },
                     multiplicity = group.mapNotNull { it.second.multiplicity }.let { m -> if ("*" in m) "*" else m.firstOrNull() },
+                    // Deferred only when every merged occurrence is: one direct use means the target is held.
+                    deferred = group.all { it.second.deferred },
                 )
             }
     }
@@ -209,8 +236,11 @@ class RelationExtractor(private val project: Project) {
             "kotlinx.coroutines.channels.Channel", "kotlinx.coroutines.channels.ReceiveChannel", "kotlinx.coroutines.Deferred",
             "androidx.lifecycle.LiveData", "androidx.lifecycle.MutableLiveData",
             "androidx.compose.runtime.State", "androidx.compose.runtime.MutableState",
-            "kotlin.Lazy", "kotlin.Result",
+            "kotlin.Result",
         )
+
+        /** Wrappers that hand out their element on demand. */
+        private val PROVIDERS = setOf("kotlin.Lazy", "javax.inject.Provider", "jakarta.inject.Provider", "dagger.Lazy")
 
         /** Composable helpers whose result type is the obtained ViewModel. */
         private val OBTAIN_CALLS = setOf("koinViewModel", "koinNavViewModel", "viewModel", "hiltViewModel")

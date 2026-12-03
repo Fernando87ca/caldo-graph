@@ -31,6 +31,9 @@ import dev.classgraph.model.Relation
 import dev.classgraph.state.DiagramState
 import dev.classgraph.state.GraphStateService
 import dev.classgraph.state.NodeState
+import dev.classgraph.model.ChangeStatus
+import dev.classgraph.vcs.ChangedDeclaration
+import dev.classgraph.vcs.UncommittedChangesService
 import org.jetbrains.kotlin.psi.KtClassOrObject
 import org.jetbrains.kotlin.psi.KtDeclaration
 import org.jetbrains.kotlin.psi.KtFile
@@ -61,6 +64,7 @@ class GraphController(
     private val extractor = RelationExtractor(project)
     private val incomingFinder = IncomingRelationFinder(project)
     private val stateService get() = GraphStateService.getInstance(project)
+    private val changes = UncommittedChangesService.getInstance(project)
 
     /** Nodes currently shown, by id. */
     private val nodes = LinkedHashMap<String, GraphNode>()
@@ -82,6 +86,7 @@ class GraphController(
     init {
         Disposer.register(parent) { disposed = true }
         listenToCodeChanges()
+        changes.addListener(parent, ::refreshChangeStatus)
     }
 
     private class Analyzed(val node: GraphNode, val outgoing: List<Relation>)
@@ -132,6 +137,40 @@ class GraphController(
             }
         }
     }
+
+    /** Replaces the graph with the declarations touched by uncommitted changes; deleted ones are shown as such. */
+    fun showChanges(changed: List<ChangedDeclaration>) {
+        if (!restored) {
+            deferred += { showChanges(changed) }
+            return
+        }
+        clear()
+        readAction({
+            changed.mapNotNull { c ->
+                if (c.status == ChangeStatus.DELETED) Analyzed(deletedNode(c), emptyList())
+                else analyzer.locate(c.id)?.let(::analyzeWithRelations)
+            }
+        }) { addNodes(it, anchor = null) }
+    }
+
+    /** Marks shown boxes again after the uncommitted changes changed (an edit, a commit, a revert). */
+    private fun refreshChangeStatus() {
+        val updated = nodes.values.mapNotNull { node -> marked(node).takeIf { it != node } }
+        if (updated.isEmpty()) return
+        updated.forEach { nodes[it.id.value] = it }
+        send(Outbound.NodesUpdated(updated))
+    }
+
+    private fun marked(node: GraphNode) = node.copy(changeStatus = changes.statusOf(node.id.value))
+
+    private fun deletedNode(changed: ChangedDeclaration) = GraphNode(
+        id = changed.id,
+        kind = NodeKind.OTHER,
+        name = changed.name,
+        packageName = changed.packageName,
+        notFound = true,
+        changeStatus = ChangeStatus.DELETED,
+    )
 
     fun expand(message: Inbound.Expand) {
         val near = Near(message.id, message.side)
@@ -188,7 +227,7 @@ class GraphController(
             // Nodes declared in the edited files, plus missing ones that may have been moved or recreated.
             val affected = shown.values.filter { it.id.value in fresh || it.notFound || it.filePath() in paths }
             val updated = affected.map { node ->
-                fresh[node.id.value]?.let { analyzer.analyze(it)?.let { n -> Analyzed(n, freshOutgoing.getValue(node.id.value)) } }
+                fresh[node.id.value]?.let { analyzer.analyze(it)?.let { n -> Analyzed(marked(n), freshOutgoing.getValue(node.id.value)) } }
                     ?: analyzer.locate(node.id)?.let(::analyzeWithRelations)
                     ?: missing(node.id.value)
             }
@@ -246,7 +285,7 @@ class GraphController(
         val previous = nodes[id]
         val node = previous?.copy(notFound = true)
             ?: GraphNode(NodeId(id), NodeKind.OTHER, NodeId(id).fqName.substringAfterLast('.'), "", notFound = true)
-        return Analyzed(node, emptyList())
+        return Analyzed(marked(node), emptyList())
     }
 
     fun onGraphChanged(message: Inbound.GraphChanged) {
@@ -291,7 +330,7 @@ class GraphController(
     private fun analyzeWithRelations(declaration: KtDeclaration): Analyzed? =
         analyzer.analyze(declaration)?.let { node ->
             declaration.containingFile?.virtualFile?.path?.let { nodeFiles[node.id.value] = it }
-            Analyzed(node, extractor.outgoing(declaration))
+            Analyzed(marked(node), extractor.outgoing(declaration))
         }
 
     private fun addNodes(added: List<Analyzed>, anchor: Point?, near: Near? = null, parentId: String? = null) {
@@ -392,11 +431,11 @@ class GraphController(
         else -> null
     }
 
-    private fun notFoundNode(id: NodeId, saved: NodeState) = GraphNode(
+    private fun notFoundNode(id: NodeId, saved: NodeState) = marked(GraphNode(
         id = id,
         kind = runCatching { NodeKind.valueOf(saved.kind.orEmpty()) }.getOrDefault(NodeKind.OTHER),
         name = saved.name ?: id.fqName.substringAfterLast('.'),
         packageName = saved.packageName.orEmpty(),
         notFound = true,
-    )
+    ))
 }
