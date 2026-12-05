@@ -15,6 +15,7 @@
         <plugin id="com.intellij.modules.vcs"/>
         <module name="intellij.platform.ui.jcef"/>
         <module name="intellij.libraries.jcef"/>
+        <!-- Kotlin content modules (IDE build 263+) are added here at build time, see targetBuild. -->
     </dependencies>
 
     <extensions defaultExtensionNs="org.jetbrains.kotlin">

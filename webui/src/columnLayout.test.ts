@@ -88,6 +88,65 @@ describe("columnLayout", () => {
   });
 });
 
+describe("columnLayout without Android layers", () => {
+  // A backend: a provider function builds the generator, which injects its collaborators; models hang from them.
+  const nodes = [
+    input("provider", "other"),
+    input("generator", "other"),
+    input("generatorApi", "other", null, true),
+    input("writerApi", "other", null, true),
+    input("prompts", "other"),
+    input("client", "other"),
+    input("http", "other"),
+    input("config", "model"),
+    input("recipe", "model"),
+    input("loose", "other"),
+  ];
+  const relations = [
+    rel("provider", "generator", "injection"),
+    rel("generator", "generatorApi", "implementation"),
+    rel("generator", "writerApi", "implementation"),
+    rel("generator", "prompts", "injection"),
+    rel("generator", "client", "injection"),
+    rel("client", "http", "injection"),
+    rel("provider", "config", "injection"),
+    rel("prompts", "recipe", "dependency"),
+  ];
+  const layout = columnLayout(nodes, relations);
+  const x = (id: string) => layout.get(id)!.x;
+  const y = (id: string) => layout.get(id)!.y;
+
+  it("puts what a class injects in the column after it", () => {
+    expect(x("provider")).toBeLessThan(x("generator"));
+    expect(x("generator")).toBeLessThan(x("prompts"));
+    expect(x("prompts")).toBe(x("client"));
+    expect(x("client")).toBeLessThan(x("http"));
+  });
+
+  it("puts an injected model in the column after the class injecting it", () => {
+    expect(x("config")).toBe(x("generator"));
+  });
+
+  it("puts interfaces before the class implementing them", () => {
+    expect(x("generatorApi")).toBeLessThan(x("generator"));
+    expect(x("generatorApi")).toBeGreaterThan(x("provider"));
+    expect(x("writerApi")).toBe(x("generatorApi"));
+  });
+
+  it("keeps models that are only used below the class they belong to", () => {
+    expect(x("recipe")).toBe(x("prompts"));
+    expect(y("recipe")).toBeGreaterThan(y("prompts"));
+  });
+
+  it("aligns an injected class with the class injecting it", () => {
+    expect(y("http")).toBe(y("client"));
+  });
+
+  it("does not move unrelated classes out of the first column", () => {
+    expect(x("loose")).toBe(x("provider"));
+  });
+});
+
 describe("sideFor", () => {
   it("places deeper layers right, shallower left and helpers below", () => {
     const vm = graphNode("vm", "viewModel");

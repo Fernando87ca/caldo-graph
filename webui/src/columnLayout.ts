@@ -49,33 +49,63 @@ const STRUCTURAL = new Set<Relation["kind"]>(["composition", "aggregation", "inj
 
 /**
  * Column layout: one column per depth, rows aligned with connected nodes on the left, helpers below their owner.
- * Helpers injected into a non-helper are dependencies: they go in the column right after the class that injects them.
+ * Injection reads left to right: whatever a class injects goes in the column after it. That covers helpers injected
+ * into a layer class and, for projects without the Android layers (a backend, a library), chains of plain classes
+ * ("other") injecting each other. An interface sits half a column before the class implementing it.
+ * Models only get a column when a class with a column injects them; otherwise they sit below the class they belong to.
  */
 export function columnLayout(nodes: LayoutInput[], relations: Relation[]): Map<string, Point> {
   const byId = new Map(nodes.map((n) => [n.id, n]));
   const shown = relations.filter((r) => byId.has(r.source) && byId.has(r.target));
   const neighbours = (id: string) => shown.flatMap((r) => (r.source === id ? [r.target] : r.target === id ? [r.source] : []));
+  const injections = shown.filter((r) => r.kind === "injection" && r.source !== r.target);
+  const kindOf = (id: string) => byId.get(id)!.node.kind;
 
-  // Helper id → the non-helper that injects it (shallowest one if several).
-  const injector = new Map<string, LayoutInput>();
-  for (const r of shown) {
-    const source = byId.get(r.source)!;
-    const target = byId.get(r.target)!;
-    if (r.kind !== "injection" || isHelper(source.node.kind) || !isHelper(target.node.kind)) continue;
-    const current = injector.get(target.id);
-    if (!current || DEPTH[source.node.kind]! < DEPTH[current.node.kind]!) injector.set(target.id, source);
-  }
-  const isPlacedAsHelper = (n: LayoutInput) => isHelper(n.node.kind) && !injector.has(n.id);
-
-  const columnOf = (n: LayoutInput): number => {
-    const injectedBy = injector.get(n.id);
-    if (injectedBy) return columnOf(injectedBy) + 1;
-    const depth = DEPTH[n.node.kind]!;
+  const columns = new Map<string, number>();
+  for (const n of nodes) {
+    if (isHelper(n.node.kind)) continue;
     const implementsShownInterface = shown.some(
-      (r) => r.kind === "implementation" && r.source === n.id && byId.get(r.target)?.node.kind === n.node.kind,
+      (r) => r.kind === "implementation" && r.source === n.id && kindOf(r.target) === n.node.kind,
     );
-    return depth + (implementsShownInterface ? 0.5 : 0);
+    columns.set(n.id, DEPTH[n.node.kind]! + (implementsShownInterface ? 0.5 : 0));
+  }
+  // Plain classes that inject other plain classes start a chain of their own.
+  for (const r of injections) {
+    if (kindOf(r.source) === "other" && kindOf(r.target) === "other" && !injections.some((i) => i.target === r.source)) {
+      if (!columns.has(r.source)) columns.set(r.source, 0);
+    }
+  }
+  // Every injected helper goes one column after the closest class with a column that injects it (shortest chain wins).
+  const relax = () => {
+    let changed = false;
+    for (const r of injections) {
+      const from = columns.get(r.source);
+      if (from === undefined || kindOf(r.source) === "model" || !isHelper(kindOf(r.target))) continue;
+      const current = columns.get(r.target);
+      if (current === undefined || from + 1 < current) {
+        columns.set(r.target, from + 1);
+        changed = true;
+      }
+    }
+    return changed;
   };
+  for (let i = 0; i < nodes.length && relax(); i++);
+  // Interfaces of plain classes: the implementation follows its interface, or the interface precedes its implementation.
+  const realizations = shown.filter(
+    (r) => (r.kind === "implementation" || r.kind === "inheritance") && kindOf(r.source) === "other" && kindOf(r.target) === "other",
+  );
+  for (const r of realizations) {
+    const parent = columns.get(r.target);
+    const child = columns.get(r.source);
+    if (parent !== undefined && (child === undefined || child <= parent)) columns.set(r.source, parent + 0.5);
+  }
+  for (const r of realizations) {
+    const child = columns.get(r.source);
+    if (child !== undefined && !columns.has(r.target)) columns.set(r.target, child - 0.5);
+  }
+
+  const isPlacedAsHelper = (n: LayoutInput) => !columns.has(n.id);
+  const columnOf = (n: LayoutInput): number => columns.get(n.id)!;
 
   // The non-helper a helper belongs to: the node it was expanded from, else whoever holds it, else any neighbour.
   const anchorOf = (id: string, visited = new Set<string>()): string | null => {
@@ -105,8 +135,8 @@ export function columnLayout(nodes: LayoutInput[], relations: Relation[]): Map<s
     return anchor ? columnOf(byId.get(anchor)!) : firstColumn;
   };
 
-  const columns = new Map<number, LayoutInput[]>();
-  for (const n of nodes) columns.set(columnKey(n), [...(columns.get(columnKey(n)) ?? []), n]);
+  const byColumn = new Map<number, LayoutInput[]>();
+  for (const n of nodes) byColumn.set(columnKey(n), [...(byColumn.get(columnKey(n)) ?? []), n]);
 
   const result = new Map<string, Point>();
   const center = (id: string) => {
@@ -115,8 +145,8 @@ export function columnLayout(nodes: LayoutInput[], relations: Relation[]): Map<s
   };
 
   let x = 0;
-  for (const key of [...columns.keys()].sort((a, b) => a - b)) {
-    const members = columns.get(key)!;
+  for (const key of [...byColumn.keys()].sort((a, b) => a - b)) {
+    const members = byColumn.get(key)!;
     const columnMains = members.filter((n) => !isPlacedAsHelper(n));
     const columnHelpers = members.filter(isPlacedAsHelper);
 

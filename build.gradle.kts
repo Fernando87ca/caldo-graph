@@ -46,12 +46,23 @@ kotlin {
     jvmToolchain(25)
 }
 
+// IDE generation the plugin zip is packaged for (same code, compiled against platformVersion; only plugin.xml differs).
+// - 262 (default): Android Studio 2026.2. The Kotlin plugin's stub indices, Analysis API and references live in its main
+//   module, so depending on the plugin "org.jetbrains.kotlin" is enough.
+// - 263: IntelliJ IDEA 2026.3+ (and later Android Studio releases on build 263+). Those APIs moved to content modules of
+//   the Kotlin plugin that must be declared explicitly, or loading them fails with NoClassDefFoundError. The 262 platform
+//   does not know those modules and refuses to load a plugin that names them, hence two packagings.
+// Build the 263 zip with ./gradlew buildPlugin -PtargetBuild=263.
+val targetBuild = providers.gradleProperty("targetBuild").getOrElse(providers.gradleProperty("pluginSinceBuild").get())
+val kotlinModulesSplit = targetBuild.substringBefore('.').toInt() >= 263
+val kotlinContentModules = listOf("intellij.kotlin.base.indices", "intellij.libraries.kotlinc.analysis.api", "intellij.kotlin.references")
+
 intellijPlatform {
     pluginConfiguration {
         version = providers.gradleProperty("pluginVersion")
         ideaVersion {
-            sinceBuild = providers.gradleProperty("pluginSinceBuild")
-            untilBuild = provider { null }
+            sinceBuild = targetBuild
+            untilBuild = provider { if (kotlinModulesSplit) null else "$targetBuild.*" }
         }
     }
     pluginVerification {
@@ -93,6 +104,22 @@ tasks.processResources {
     from(webUiDir.dir("dist")) { into("webui") }
 }
 
+tasks.patchPluginXml {
+    val modules = if (kotlinModulesSplit) kotlinContentModules else emptyList()
+    inputs.property("kotlinContentModules", modules)
+    doLast {
+        val file = outputFile.get().asFile
+        val marker = "<!-- Kotlin content modules (IDE build 263+) are added here at build time, see targetBuild. -->"
+        val text = file.readText()
+        check(marker in text) { "plugin.xml is missing the Kotlin content modules marker" }
+        file.writeText(text.replace(marker, modules.joinToString("\n    ") { "<module name=\"$it\"/>" }))
+    }
+}
+
+tasks.buildPlugin {
+    if (kotlinModulesSplit) archiveClassifier = "ide$targetBuild"
+}
+
 tasks.test {
     systemProperty("idea.kotlin.plugin.use.k2", "true")
     val libraries = files(fixtureLibraries)
@@ -103,4 +130,10 @@ tasks.test {
 // Optional: ./gradlew runIde -PrunIdeProject=/path/to/project opens that project directly.
 tasks.runIde {
     providers.gradleProperty("runIdeProject").orNull?.let { args(it) }
+}
+
+// Run the plugin in a locally installed IDE, e.g. for IntelliJ IDEA 2026.3:
+// ./gradlew runLocalIde -PtargetBuild=263 -PlocalIdePath="/Applications/IntelliJ IDEA.app"
+intellijPlatformTesting.runIde.register("runLocalIde") {
+    providers.gradleProperty("localIdePath").orNull?.let { localPath = file(it) }
 }
